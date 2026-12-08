@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Changed project license from MIT to MIT-CMU ([LICENSE](LICENSE)).
+
 ## 0.1.0
 
 - Initial MIT-licensed release of `hl-zbench` CLI and H benchmark library (`src/lib.hln`).

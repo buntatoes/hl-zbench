@@ -89,4 +89,4 @@ End-to-end CLI benchmarks on real corpora compare `hlz`, `lz4`, `zstd`, `gzip`, 
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+MIT-CMU License. See [LICENSE](LICENSE).

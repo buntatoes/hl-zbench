@@ -1,101 +1,53 @@
-# hl-zbench library: corpus generators and multi-iteration compression
-# benchmark runner built on hl-zip.
+# hl-zbench library: corpus generators, hl-zip compression benchmarks,
+# and hltensor tensor compression/quantization/GEMV/GEMM benchmarks.
 
-import "std/env" as env
 import "std/fs" as fs
 import "std/time" as time
 import "std/result" as res
 import "hl_zip/codec" as codec
+import fmt
+import tensor_bench
 
-const zbench_version: String = "0.1.0"
-
-extern "C" def zb_sysconf(name: I32) -> I64 = "sysconf"
-extern "C" def zb_memcmp(a: Ptr[U8], b: Ptr[U8], n: Usize) -> I32 = "memcmp"
+const zbench_version: String = "0.2.0"
 
 def detect_cpus() -> I32
-  if env.os_name() == "windows"
-    return 8
-  end
-  # _SC_NPROCESSORS_ONLN = 84 on Linux
-  n = zb_sysconf(84)
-  if n >= 1 and n <= 64
-    return n.to_i32
-  end
-  4
-end
-
-def parse_int_range(s: String, start: Usize, stop: Usize) -> I32?
-  if stop <= start
-    return nil
-  end
-  v: I64 = 0
-  i: Usize = start
-  while i < stop
-    c = s[i]
-    if c < '0' or c > '9'
-      return nil
-    end
-    v = v * 10 + (c - '0').to_i64
-    if v > 1048576
-      return nil
-    end
-    i += 1
-  end
-  v.to_i32
+  fmt.detect_cpus()
 end
 
 def parse_int(s: String) -> I32?
-  parse_int_range(s, 0, s.len)
+  fmt.parse_int(s)
 end
 
 def pad_right(s: String, w: Usize) -> String
-  out = s
-  while out.len < w
-    out = out + " "
-  end
-  out
+  fmt.pad_right(s, w)
 end
 
 def pad_left(s: String, w: Usize) -> String
-  out = s
-  while out.len < w
-    out = " " + out
-  end
-  out
+  fmt.pad_left(s, w)
 end
 
 def fmt_fixed1(tenths: I64) -> String
-  neg = tenths < 0
-  t = tenths
-  if neg
-    t = 0 - t
-  end
-  whole = t / 10
-  frac = t % 10
-  s = "#{whole}.#{frac}"
-  if neg
-    return "-" + s
-  end
-  s
+  fmt.fmt_fixed1(tenths)
+end
+
+def fmt_fixed2(v: F64) -> String
+  fmt.fmt_fixed2(v)
+end
+
+def fmt_fixed4(v: F64) -> String
+  fmt.fmt_fixed4(v)
 end
 
 def fmt_pct(comp: Usize, raw: Usize) -> String
-  if raw == 0
-    return "0.0%"
-  end
-  t = ((comp.to_i64 * 1000) + (raw.to_i64 / 2)) / raw.to_i64
-  fmt_fixed1(t) + "%"
+  fmt.fmt_pct(comp, raw)
 end
 
 def fmt_mbs(bytes: Usize, total_ns: I64, iters: I32) -> String
-  if total_ns <= 0 or bytes == 0 or iters <= 0
-    return "0.0 MB/s"
-  end
-  mb = (bytes.to_f64 * iters.to_f64) / 1048576.0
-  sec = total_ns.to_f64 / 1000000000.0
-  mbs = mb / sec
-  tenths = (mbs * 10.0 + 0.5).to_i64
-  fmt_fixed1(tenths) + " MB/s"
+  fmt.fmt_mbs(bytes, total_ns, iters)
+end
+
+def fmt_gbs(bytes: Usize, total_ns: I64, iters: I32) -> String
+  fmt.fmt_gbs(bytes, total_ns, iters)
 end
 
 def parse_levels_arg(spec: String) -> Array[I32]?
@@ -113,7 +65,7 @@ def parse_levels_arg(spec: String) -> Array[I32]?
   while i <= spec.len
     at_end = (i == spec.len)
     if at_end or spec[i] == ','
-      pv = parse_int_range(spec, start, i)
+      pv = fmt.parse_int_range(spec, start, i)
       if pv == nil or pv < 1 or pv > 9
         return nil
       end
@@ -128,22 +80,6 @@ def parse_levels_arg(spec: String) -> Array[I32]?
   out
 end
 
-class BenchBuffer
-  name: String
-  data: Slice[U8]
-  owned: Bool
-
-  def initialize(@name: String, @data: Slice[U8], @owned: Bool) -> Void
-  end
-
-  def free_buf() -> Void
-    if @owned and @data.len > 0
-      Heap.free_slice(@data)
-      @owned = false
-    end
-  end
-end
-
 struct BenchStats
   raw_len: Usize
   comp_len: Usize
@@ -151,15 +87,6 @@ struct BenchStats
   dec_ns: I64
   comp_iters: I32
   dec_iters: I32
-end
-
-def next_xorshift64(st: Ptr[U64]) -> U64
-  x = st.*
-  x ^= x << 13
-  x ^= x >> 7
-  x ^= x << 17
-  st.* = x
-  x
 end
 
 # Synthetic corpus builders matching common entropy classes
@@ -176,7 +103,7 @@ def make_text_corpus(sz: Usize) -> BenchBuffer
   p: Usize = 0
   row: U64 = 0
   while p < sz
-    sel = next_xorshift64(&st) & 7
+    sel = fmt.next_xorshift64(&st) & 7
     tmpl = s0
     if sel == 1 or sel == 2
       tmpl = s1
@@ -190,7 +117,7 @@ def make_text_corpus(sz: Usize) -> BenchBuffer
       j += 1
     end
     if p + 8 < sz
-      r = next_xorshift64(&st) ^ row
+      r = fmt.next_xorshift64(&st) ^ row
       k: Usize = 0
       while k < 6 and p < sz
         sl[p] = ('0'.to_u64 + ((r >> (k * 4)) % 10)).to_u8
@@ -239,7 +166,7 @@ def make_elf_corpus(sz: Usize) -> BenchBuffer
       end
       p += 17
     else
-      r = next_xorshift64(&st)
+      r = fmt.next_xorshift64(&st)
       k: Usize = 0
       while k < 16 and p < sz
         sl[p] = ((r >> ((k & 7) * 8)) & 0xFF).to_u8
@@ -262,7 +189,7 @@ def make_telemetry_corpus(sz: Usize) -> BenchBuffer
   v0: U32 = 100000
   p: Usize = 0
   while p + 4 <= sz
-    r = next_xorshift64(&st)
+    r = fmt.next_xorshift64(&st)
     step = ((r & 31).to_i32 - 12) * 3
     v0 = (v0.to_i32 + step).to_u32
     sl[p] = (v0 & 0xFF).to_u8
@@ -283,7 +210,7 @@ def make_random_corpus(sz: Usize) -> BenchBuffer
   st: U64 = 0xD1B54A32D192ED03.to_u64
   p: Usize = 0
   while p + 8 <= sz
-    r = next_xorshift64(&st)
+    r = fmt.next_xorshift64(&st)
     k: Usize = 0
     while k < 8
       sl[p + k] = ((r >> (k * 8)) & 0xFF).to_u8
@@ -292,10 +219,26 @@ def make_random_corpus(sz: Usize) -> BenchBuffer
     p += 8
   end
   while p < sz
-    sl[p] = (next_xorshift64(&st) & 0xFF).to_u8
+    sl[p] = (fmt.next_xorshift64(&st) & 0xFF).to_u8
     p += 1
   end
   BenchBuffer.new("random", sl, true)
+end
+
+def make_bf16_dense_corpus(sz: Usize) -> BenchBuffer
+  tensor_bench.make_bf16_dense_corpus(sz)
+end
+
+def make_bf16_sparse_corpus(sz: Usize) -> BenchBuffer
+  tensor_bench.make_bf16_sparse_corpus(sz)
+end
+
+def make_fp16_corpus(sz: Usize) -> BenchBuffer
+  tensor_bench.make_fp16_corpus(sz)
+end
+
+def make_fp32_corpus(sz: Usize) -> BenchBuffer
+  tensor_bench.make_fp32_corpus(sz)
 end
 
 def read_corpus_file(path: String) -> Result[BenchBuffer, String]
@@ -337,7 +280,7 @@ def run_bench(data: Slice[U8], level: I32, threads: I32, filter_ov: I32, min_ite
       return Result[BenchStats, String].err("decompress failed: #{de}")
     when .ok(db)
       defer db.free_buf()
-      if db.len != data.len or (data.len > 0 and zb_memcmp(db.as_slice().ptr, data.ptr, data.len) != 0)
+      if db.len != data.len or (data.len > 0 and fmt.zb_memcmp(db.as_slice().ptr, data.ptr, data.len) != 0)
         return Result[BenchStats, String].err("roundtrip verification mismatch at level #{level}")
       end
     end
@@ -390,4 +333,20 @@ def run_bench(data: Slice[U8], level: I32, threads: I32, filter_ov: I32, min_ite
   end
 
   Result[BenchStats, String].ok(BenchStats.new(data.len, comp_len, comp_ns, dec_ns, comp_iters, dec_iters))
+end
+
+def run_hlt1_bench(data: Slice[U8], min_iters: I32, threads: I32 = 1) -> Result[TensorCompStats, String]
+  tensor_bench.run_hlt1_bench(data, min_iters, threads)
+end
+
+def run_plane_hlz_bench(data: Slice[U8], dtype_kind: I32, level: I32, threads: I32, min_iters: I32) -> Result[TensorCompStats, String]
+  tensor_bench.run_plane_hlz_bench(data, dtype_kind, level, threads, min_iters)
+end
+
+def run_quant_matrix_suite(rows: Usize, cols: Usize, batch: Usize, threads: I32, min_iters: I32) -> Array[QuantBenchRow]
+  tensor_bench.run_quant_matrix_suite(rows, cols, batch, threads, min_iters)
+end
+
+def run_dram_gemv_suite(rows: Usize, cols: Usize, n_layers: Usize, threads: I32, min_passes: I32) -> Array[DramSweepRow]
+  tensor_bench.run_dram_gemv_suite(rows, cols, n_layers, threads, min_passes)
 end

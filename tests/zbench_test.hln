@@ -82,6 +82,20 @@ def test_tensor_corpora_and_quant_suite() -> Void
     test.assert(st2.comp_len < (sz * 55) / 100, "HLT1 compresses sparse BF16 < 55%")
   end
 
+  match lib.run_hlt1_bench(f16.data, 1, 4, 1)
+  when .err(e)
+    test.fail("run_hlt1_bench fp16 failed: #{e}")
+  when .ok(st_f16)
+    test.assert(st_f16.comp_len < sz, "HLT1 compresses FP16 smaller than raw")
+  end
+
+  match lib.run_hlt1_bench(f32.data, 1, 4, 2)
+  when .err(e)
+    test.fail("run_hlt1_bench fp32 failed: #{e}")
+  when .ok(st_f32)
+    test.assert(st_f32.comp_len < sz, "HLT1 compresses FP32 smaller than raw")
+  end
+
   # Plane split + hlz across BF16, FP16, FP32
   match lib.run_plane_hlz_bench(bfd.data, 0, 1, 2, 1)
   when .err(e)

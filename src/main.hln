@@ -180,9 +180,9 @@ def parse_shape_arg(spec: String, out_r: Ptr[Usize], out_c: Ptr[Usize]) -> Bool
   true
 end
 
-def run_safetensors_bench(path: String) -> Bool
+def run_safetensors_bench(path: String, threads: I32) -> Bool
   puts("")
-  puts("=== Safetensors Checkpoint: #{path} ===")
+  puts("=== Safetensors Checkpoint: #{path} (-T#{threads}) ===")
   insp = hlt.inspect_safetensors_file(path)
   match insp
   when .err(e)
@@ -198,7 +198,7 @@ def run_safetensors_bench(path: String) -> Bool
   defer fs.remove(tmp_hlt)
   defer fs.remove(tmp_out)
 
-  match hlt.pack_safetensors_file(path, true, tmp_hlt)
+  match hlt.pack_safetensors_file(path, true, tmp_hlt, threads)
   when .err(e)
     proc.eputs("hl-zbench: pack-st failed: #{e}")
     return false
@@ -212,7 +212,7 @@ def run_safetensors_bench(path: String) -> Bool
     puts("  pack-st HLT1  : #{ps.bf16_raw_bytes} B -> #{ps.bf16_packed_bytes} B (#{lib.fmt_fixed2(ratio)}%) | pack #{pack_s} | verify #{ver_s} | #{ps.other_tensors} raw tensor(s)")
   end
 
-  match hlt.unpack_safetensors_file(tmp_hlt, tmp_out)
+  match hlt.unpack_safetensors_file(tmp_hlt, tmp_out, threads)
   when .err(e)
     proc.eputs("hl-zbench: unpack-st failed: #{e}")
     return false
@@ -221,7 +221,7 @@ def run_safetensors_bench(path: String) -> Bool
     puts("  unpack-st     : #{us.packed_bytes} B -> #{us.restored_bytes} B | HLT1 decode #{dec_s}")
   end
 
-  match hlt.eval_safetensors_file(path, 12)
+  match hlt.eval_safetensors_file(path, 12, threads)
   when .err(e)
     proc.eputs("hl-zbench: eval-st failed: #{e}")
     return false
@@ -255,22 +255,20 @@ def run_tensor_suite(sz_bytes: Usize, rows: Usize, cols: Usize, batch: Usize, th
     dkind = t_kinds[ci].to_i32
     print_table_header(buf.name, buf.data.len, threads)
 
-    if dkind == 0
-      match lib.run_hlt1_bench(buf.data, min_iters, 1)
+    match lib.run_hlt1_bench(buf.data, min_iters, 1, dkind)
+    when .err(e)
+      proc.eputs("hl-zbench: #{e}")
+      return false
+    when .ok(st_h1)
+      print_tcomp_row("hltensor HLT1 -T1", st_h1)
+    end
+    if threads > 1
+      match lib.run_hlt1_bench(buf.data, min_iters, threads, dkind)
       when .err(e)
         proc.eputs("hl-zbench: #{e}")
         return false
-      when .ok(st_h1)
-        print_tcomp_row("hltensor HLT1 -T1", st_h1)
-      end
-      if threads > 1
-        match lib.run_hlt1_bench(buf.data, min_iters, threads)
-        when .err(e)
-          proc.eputs("hl-zbench: #{e}")
-          return false
-        when .ok(st_hm)
-          print_tcomp_row("hltensor HLT1 -T#{threads}", st_hm)
-        end
+      when .ok(st_hm)
+        print_tcomp_row("hltensor HLT1 -T#{threads}", st_hm)
       end
     end
 
@@ -308,12 +306,10 @@ def run_tensor_suite(sz_bytes: Usize, rows: Usize, cols: Usize, batch: Usize, th
       while ti < t_cands.len
         tc = t_cands[ti].to_i32
         if tc <= threads
-          if dkind == 0
-            match lib.run_hlt1_bench(buf.data, min_iters, tc)
-            when .ok(st_hc)
-              print_tcomp_row("  HLT1 -T#{tc}", st_hc)
-            when .err(_)
-            end
+          match lib.run_hlt1_bench(buf.data, min_iters, tc, dkind)
+          when .ok(st_hc)
+            print_tcomp_row("  HLT1 -T#{tc}", st_hc)
+          when .err(_)
           end
           match lib.run_plane_hlz_bench(buf.data, dkind, 1, tc, min_iters)
           when .ok(st_sc)
@@ -583,7 +579,7 @@ def main() -> I32
     while fi < files.len
       fpath = files[fi]
       if fmt.ends_with_str(fpath, ".safetensors")
-        if !run_safetensors_bench(fpath)
+        if !run_safetensors_bench(fpath, threads)
           return 1
         end
       else

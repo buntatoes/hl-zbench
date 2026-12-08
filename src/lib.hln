@@ -335,8 +335,8 @@ def run_bench(data: Slice[U8], level: I32, threads: I32, filter_ov: I32, min_ite
   Result[BenchStats, String].ok(BenchStats.new(data.len, comp_len, comp_ns, dec_ns, comp_iters, dec_iters))
 end
 
-def run_hlt1_bench(data: Slice[U8], min_iters: I32, threads: I32 = 1) -> Result[TensorCompStats, String]
-  tensor_bench.run_hlt1_bench(data, min_iters, threads)
+def run_hlt1_bench(data: Slice[U8], min_iters: I32, threads: I32 = 1, dtype_kind: I32 = 0) -> Result[TensorCompStats, String]
+  tensor_bench.run_hlt1_bench(data, min_iters, threads, dtype_kind)
 end
 
 def run_plane_hlz_bench(data: Slice[U8], dtype_kind: I32, level: I32, threads: I32, min_iters: I32) -> Result[TensorCompStats, String]

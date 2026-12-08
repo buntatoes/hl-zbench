@@ -161,12 +161,23 @@ def fill_f32_synthetic(dst: Slice[F32], n_elems: Usize, seed: U64) -> Void
   end
 end
 
-# Benchmark hltensor HLT1 lossless BF16 pack/unpack with roundtrip verification.
-def run_hlt1_bench(data: Slice[U8], min_iters: I32, threads: I32 = 1) -> Result[TensorCompStats, String]
+# Benchmark hltensor HLT1 lossless tensor pack/unpack (dtype_kind: 0=bf16, 1=fp16, 2=fp32).
+def run_hlt1_bench(data: Slice[U8], min_iters: I32, threads: I32 = 1, dtype_kind: I32 = 0) -> Result[TensorCompStats, String]
   pp = PlanePool.new(threads)
   defer pp.shutdown()
-  warm = pp.bf16_pack_slice(data)
-  warm_dec = pp.bf16_unpack_slice(warm)
+  warm_opt: Slice[U8]? = nil
+  if dtype_kind == 1
+    warm_opt = pp.fp16_pack_slice(data)
+  elsif dtype_kind == 2
+    warm_opt = pp.fp32_pack_slice(data)
+  else
+    warm_opt = pp.bf16_pack_slice(data)
+  end
+  if warm_opt == nil
+    return Result[TensorCompStats, String].err("empty warmup HLT1 buffer")
+  end
+  warm: Slice[U8] = warm_opt
+  warm_dec = pp.hlt1_unpack_slice(warm)
   Heap.free_slice(warm)
   match warm_dec
   when .err(e)
@@ -189,11 +200,25 @@ def run_hlt1_bench(data: Slice[U8], min_iters: I32, threads: I32 = 1) -> Result[
       saved = nil
     end
     t0 = time.monotonic_ns()
-    p = pp.bf16_pack_slice(data)
-    t1 = time.monotonic_ns()
-    comp_len = p.len
-    saved = p
-    comp_ns += (t1 - t0)
+    if dtype_kind == 1
+      p = pp.fp16_pack_slice(data)
+      t1 = time.monotonic_ns()
+      comp_len = p.len
+      saved = p
+      comp_ns += (t1 - t0)
+    elsif dtype_kind == 2
+      p = pp.fp32_pack_slice(data)
+      t1 = time.monotonic_ns()
+      comp_len = p.len
+      saved = p
+      comp_ns += (t1 - t0)
+    else
+      p = pp.bf16_pack_slice(data)
+      t1 = time.monotonic_ns()
+      comp_len = p.len
+      saved = p
+      comp_ns += (t1 - t0)
+    end
     comp_iters += 1
   end
 
@@ -207,7 +232,7 @@ def run_hlt1_bench(data: Slice[U8], min_iters: I32, threads: I32 = 1) -> Result[
   dec_iters: I32 = 0
   while dec_iters < min_iters or (dec_ns < 120000000 and dec_iters < 64)
     t2 = time.monotonic_ns()
-    dr = pp.bf16_unpack_slice(packed)
+    dr = pp.hlt1_unpack_slice(packed)
     t3 = time.monotonic_ns()
     match dr
     when .err(e)

@@ -1,0 +1,296 @@
+import "std/fs" as fs
+import "std/time" as time
+import "std/process" as proc
+import lib
+
+def print_help() -> Void
+  puts("hl-zbench #{lib.zbench_version} — benchmark suite for hl-zip (hlz)")
+  puts("")
+  puts("Usage: hl-zbench [options] [file ...]")
+  puts("")
+  puts("When no files are provided, generates builtin synthetic corpora:")
+  puts("  text, elf-x86, telemetry, random")
+  puts("")
+  puts("Options:")
+  puts("  -L, --levels <list>   Comma-separated levels or 'all' (default: 1,3,5,9)")
+  puts("  -T, --threads <N>     Worker thread count (default: auto)")
+  puts("  -s, --size <MB>       Builtin corpus size in MiB (default: 4)")
+  puts("  -i, --iters <N>       Minimum timed iterations per row (default: 1)")
+  puts("  --filter <mode>       auto | none | bcj | delta1 | delta4")
+  puts("  --scaling             Run thread-scaling sweep (-T1 .. max)")
+  puts("  --vs                  Compare against installed zstd/gzip/bzip2/xz")
+  puts("  -V, --version         Print version")
+  puts("  -h, --help            Show this help")
+end
+
+def print_hlz_row(data: Slice[U8], level: I32, threads: I32, filter_ov: I32, min_iters: I32, label_prefix: String) -> Bool
+  rr = lib.run_bench(data, level, threads, filter_ov, min_iters)
+  match rr
+  when .err(e)
+    proc.eputs("hl-zbench: #{e}")
+    return false
+  when .ok(st)
+    lbl = lib.pad_right(label_prefix, 20)
+    sz_s = lib.pad_left("#{st.comp_len}", 11)
+    pct_s = lib.pad_left(lib.fmt_pct(st.comp_len, st.raw_len), 8)
+    cs_s = lib.pad_left(lib.fmt_mbs(st.raw_len, st.comp_ns, st.comp_iters), 13)
+    ds_s = lib.pad_left(lib.fmt_mbs(st.raw_len, st.dec_ns, st.dec_iters), 13)
+    puts("#{lbl} #{sz_s} #{pct_s} #{cs_s} #{ds_s}   (x#{st.comp_iters}/x#{st.dec_iters})")
+    return true
+  end
+end
+
+def bench_external_tool(tool: String, flag: String, raw_path: String, out_path: String, dec_path: String, threads: I32, raw_len: Usize, use_threads: Bool) -> Void
+  tflag = ""
+  if use_threads
+    tflag = " -T#{threads}"
+  end
+  cmd_c = "#{tool} #{flag}#{tflag} -c \"#{raw_path}\" > \"#{out_path}\""
+  t0 = time.monotonic_ns()
+  rc_c = proc.run(cmd_c)
+  t1 = time.monotonic_ns()
+  if rc_c != 0
+    return
+  end
+
+  fo = fs.open_read(out_path)
+  csize: Usize = 0
+  match fo
+  when .err(_)
+    return
+  when .ok(f)
+    szr = f.size()
+    f.close()
+    match szr
+    when .err(_)
+      return
+    when .ok(szv)
+      csize = szv.to_usize
+    end
+  end
+
+  d_tflag = ""
+  if use_threads and tool == "xz"
+    d_tflag = " -T#{threads}"
+  end
+  cmd_d = "#{tool} -d#{d_tflag} -c \"#{out_path}\" > \"#{dec_path}\""
+  t2 = time.monotonic_ns()
+  rc_d = proc.run(cmd_d)
+  t3 = time.monotonic_ns()
+  if rc_d != 0
+    return
+  end
+
+  _ = fs.remove(out_path)
+  _ = fs.remove(dec_path)
+
+  lbl = lib.pad_right("#{tool} #{flag}", 20)
+  sz_s = lib.pad_left("#{csize}", 11)
+  pct_s = lib.pad_left(lib.fmt_pct(csize, raw_len), 8)
+  cs_s = lib.pad_left(lib.fmt_mbs(raw_len, t1 - t0, 1), 13)
+  ds_s = lib.pad_left(lib.fmt_mbs(raw_len, t3 - t2, 1), 13)
+  puts("#{lbl} #{sz_s} #{pct_s} #{cs_s} #{ds_s}   (external CLI)")
+end
+
+def run_vs_tools(buf: BenchBuffer, threads: I32) -> Void
+  pid = proc.pid()
+  raw_p = "/tmp/hlz_zb_in_#{pid}.bin"
+  out_p = "/tmp/hlz_zb_out_#{pid}.bin"
+  dec_p = "/tmp/hlz_zb_dec_#{pid}.bin"
+  if !fs.write_bytes(raw_p, buf.data)
+    return
+  end
+  if proc.look_path("zstd") != nil
+    bench_external_tool("zstd", "-1", raw_p, out_p, dec_p, threads, buf.data.len, true)
+    bench_external_tool("zstd", "-3", raw_p, out_p, dec_p, threads, buf.data.len, true)
+    bench_external_tool("zstd", "-9", raw_p, out_p, dec_p, threads, buf.data.len, true)
+  end
+  if proc.look_path("gzip") != nil
+    bench_external_tool("gzip", "-1", raw_p, out_p, dec_p, threads, buf.data.len, false)
+    bench_external_tool("gzip", "-6", raw_p, out_p, dec_p, threads, buf.data.len, false)
+  end
+  if proc.look_path("bzip2") != nil
+    bench_external_tool("bzip2", "-9", raw_p, out_p, dec_p, threads, buf.data.len, false)
+  end
+  if proc.look_path("xz") != nil
+    bench_external_tool("xz", "-6", raw_p, out_p, dec_p, threads, buf.data.len, true)
+  end
+  _ = fs.remove(raw_p)
+  _ = fs.remove(out_p)
+  _ = fs.remove(dec_p)
+end
+
+def print_table_header(name: String, raw_len: Usize, threads: I32) -> Void
+  puts("")
+  puts("=== Corpus: #{name} (#{raw_len} bytes, max_threads=#{threads}) ===")
+  puts("Codec                   Size (B)    Ratio    Comp Speed     Dec Speed   Iters")
+  puts("-------------------------------------------------------------------------------")
+end
+
+def main() -> I32
+  argv = proc.args()
+  threads = lib.detect_cpus()
+  levels_spec = "1,3,5,9"
+  corpus_mb: I32 = 4
+  min_iters: I32 = 1
+  filter_ov: I32 = -1
+  do_scaling = false
+  do_vs = false
+  files = Array[String].new()
+
+  i: Usize = 1
+  while i < argv.len
+    a = argv[i]
+    if a == "-h" or a == "--help"
+      print_help()
+      return 0
+    elsif a == "-V" or a == "--version"
+      puts("hl-zbench #{lib.zbench_version}")
+      return 0
+    elsif a == "--scaling"
+      do_scaling = true
+    elsif a == "--vs"
+      do_vs = true
+    elsif a == "-L" or a == "--levels"
+      if i + 1 >= argv.len
+        proc.eputs("hl-zbench: missing value after #{a}")
+        return 1
+      end
+      i += 1
+      levels_spec = argv[i]
+    elsif a == "-T" or a == "--threads"
+      if i + 1 >= argv.len
+        proc.eputs("hl-zbench: missing count after #{a}")
+        return 1
+      end
+      i += 1
+      tv = lib.parse_int(argv[i])
+      if tv == nil or tv < 1 or tv > 64
+        proc.eputs("hl-zbench: invalid thread count '#{argv[i]}'")
+        return 1
+      end
+      threads = tv
+    elsif a == "-s" or a == "--size"
+      if i + 1 >= argv.len
+        proc.eputs("hl-zbench: missing MB after #{a}")
+        return 1
+      end
+      i += 1
+      sv = lib.parse_int(argv[i])
+      if sv == nil or sv < 1 or sv > 256
+        proc.eputs("hl-zbench: invalid size '#{argv[i]}' (1..256 MB)")
+        return 1
+      end
+      corpus_mb = sv
+    elsif a == "-i" or a == "--iters"
+      if i + 1 >= argv.len
+        proc.eputs("hl-zbench: missing count after #{a}")
+        return 1
+      end
+      i += 1
+      iv = lib.parse_int(argv[i])
+      if iv == nil or iv < 1 or iv > 1000
+        proc.eputs("hl-zbench: invalid iter count '#{argv[i]}'")
+        return 1
+      end
+      min_iters = iv
+    elsif a == "--filter"
+      if i + 1 >= argv.len
+        proc.eputs("hl-zbench: missing filter name")
+        return 1
+      end
+      i += 1
+      fnm = argv[i]
+      if fnm == "auto"
+        filter_ov = -1
+      elsif fnm == "none"
+        filter_ov = 0
+      elsif fnm == "bcj"
+        filter_ov = 1
+      elsif fnm == "delta1"
+        filter_ov = 2
+      elsif fnm == "delta4"
+        filter_ov = 3
+      else
+        proc.eputs("hl-zbench: unknown filter '#{fnm}'")
+        return 1
+      end
+    elsif a.len > 0 and a[0] == '-'
+      proc.eputs("hl-zbench: unknown option '#{a}'")
+      return 1
+    else
+      files.push(a)
+    end
+    i += 1
+  end
+
+  levels_opt = lib.parse_levels_arg(levels_spec)
+  if levels_opt == nil
+    proc.eputs("hl-zbench: invalid levels list '#{levels_spec}'")
+    return 1
+  end
+  levels = levels_opt
+
+  corpora = Array[BenchBuffer].new()
+  if files.len > 0
+    fi: Usize = 0
+    while fi < files.len
+      rr = lib.read_corpus_file(files[fi])
+      match rr
+      when .err(e)
+        proc.eputs("hl-zbench: #{e}")
+        return 1
+      when .ok(bb)
+        corpora.push(bb)
+      end
+      fi += 1
+    end
+  else
+    sz = corpus_mb.to_usize * 1048576
+    rnd_sz = sz / 2
+    if rnd_sz < 524288
+      rnd_sz = 524288
+    end
+    corpora.push(lib.make_text_corpus(sz))
+    corpora.push(lib.make_elf_corpus(sz))
+    corpora.push(lib.make_telemetry_corpus(sz))
+    corpora.push(lib.make_random_corpus(rnd_sz))
+  end
+
+  puts("hl-zbench #{lib.zbench_version} | threads=#{threads} | levels=#{levels_spec}")
+
+  ci: Usize = 0
+  while ci < corpora.len
+    buf = corpora[ci]
+    print_table_header(buf.name, buf.data.len, threads)
+    li: Usize = 0
+    while li < levels.len
+      lv = levels[li]
+      if !print_hlz_row(buf.data, lv, threads, filter_ov, min_iters, "hlz -#{lv} -T#{threads}")
+        return 1
+      end
+      li += 1
+    end
+    if do_vs
+      run_vs_tools(buf, threads)
+    end
+    if do_scaling and buf.data.len >= 1048576
+      puts("")
+      puts("  [Thread scaling on #{buf.name} at level 1 & 5]")
+      t_cands = [1, 2, 4, 8, 16, 32]
+      ti: Usize = 0
+      while ti < t_cands.len
+        tc = t_cands[ti].to_i32
+        if tc <= threads
+          _ = print_hlz_row(buf.data, 1, tc, filter_ov, min_iters, "  scale -1 -T#{tc}")
+          _ = print_hlz_row(buf.data, 5, tc, filter_ov, min_iters, "  scale -5 -T#{tc}")
+        end
+        ti += 1
+      end
+    end
+    buf.free_buf()
+    ci += 1
+  end
+
+  0
+end

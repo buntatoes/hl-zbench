@@ -1,0 +1,43 @@
+import "std/test" as test
+import lib
+
+def test_corpora_and_bench_runner() -> Void
+  sz: Usize = 65536
+  txt = lib.make_text_corpus(sz)
+  defer txt.free_buf()
+  test.assert_eq_i64(txt.data.len.to_i64, sz.to_i64, "text corpus size")
+
+  elf = lib.make_elf_corpus(sz)
+  defer elf.free_buf()
+  test.assert_eq_i64(elf.data.len.to_i64, sz.to_i64, "elf corpus size")
+
+  tel = lib.make_telemetry_corpus(sz)
+  defer tel.free_buf()
+  test.assert_eq_i64(tel.data.len.to_i64, sz.to_i64, "telemetry corpus size")
+
+  rnd = lib.make_random_corpus(sz)
+  defer rnd.free_buf()
+  test.assert_eq_i64(rnd.data.len.to_i64, sz.to_i64, "random corpus size")
+
+  r1 = lib.run_bench(txt.data, 1, 2, -1, 1)
+  match r1
+  when .err(e)
+    test.fail("run_bench text failed: #{e}")
+  when .ok(st)
+    test.assert(st.comp_len > 0 and st.comp_len < sz, "text corpus compressed smaller than raw")
+    test.assert(st.comp_iters >= 1 and st.dec_iters >= 1, "recorded positive iterations")
+  end
+
+  r2 = lib.run_bench(elf.data, 5, 2, 1, 1)
+  match r2
+  when .err(e)
+    test.fail("run_bench elf failed: #{e}")
+  when .ok(st2)
+    test.assert(st2.comp_len < sz, "elf corpus compressed smaller than raw")
+  end
+
+  lv_opt = lib.parse_levels_arg("1,5,9")
+  test.assert(lv_opt != nil, "parse_levels_arg valid")
+  bad_lv = lib.parse_levels_arg("1,12")
+  test.assert(bad_lv == nil, "parse_levels_arg rejects out-of-range")
+end

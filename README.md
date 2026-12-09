@@ -4,12 +4,31 @@ Benchmark library and CLI tool in **H** for [buntatoes/hl-zip](https://github.co
 
 `hl-zbench` provides deterministic compression and tensor corpus generators, adaptive multi-iteration timing with `memcmp` round-trip verification, quantization and matmul benchmarks (`FP32`, `Q8_0`, `Q8_K`, `Q8_K_REP`, `Q4_0`, `Q4_K`, `Q4_K_REP`), L3-cached and cold-DRAM sweeps, worker-thread scaling sweeps (`--scaling`), `.safetensors` checkpoint checks, and side-by-side external CLI comparisons (`--vs` against installed `zstd`, `lz4`, `gzip`, `bzip2`, and `xz`).
 
-## Library Usage (`h.toml` / `hlpkg`)
+## How to Install
+
+Requires the [H toolchain](https://github.com/buntatoes/h-lang) (`hlc` and `hlpkg`, `v0.3.3+`). Depends on `hl-zip` (`hl_zip`) and `hltensor`.
+
+Add `hl-zbench` as a library dependency (module name `hl_zbench` in H imports):
+
+```sh
+hlpkg pin buntatoes/hl-zbench@v0.2.0 --name hl_zbench
+hlpkg sync
+```
+
+Or declare it in `h.toml`:
 
 ```toml
 [dependencies]
 hl_zbench = { github = "buntatoes/hl-zbench", tag = "v0.2.0" }
 ```
+
+Install the standalone `hl-zbench` CLI binary into `~/.local/bin`:
+
+```sh
+hlpkg install buntatoes/hl-zbench@v0.2.0 --name hl-zbench
+```
+
+Manual page: `man 3 hl-zbench` (`man/man3/hl-zbench.3`).
 
 [src/lib.hln](src/lib.hln) exports:
 

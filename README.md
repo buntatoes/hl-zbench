@@ -2,6 +2,9 @@
 
 Benchmark library and CLI tool in **H** for [buntatoes/hl-zip](https://github.com/buntatoes/hl-zip) (`hlz`) and [buntatoes/hltensor](https://github.com/buntatoes/hltensor).
 
+> [!NOTE]
+> **Developer's Note:** AI was used throughout this project for coding/development.
+
 `hl-zbench` provides deterministic compression and tensor corpus generators, adaptive multi-iteration timing with `memcmp` round-trip verification, quantization and matmul benchmarks (`FP32`, `Q8_0`, `Q8_K`, `Q8_K_REP`, `Q4_0`, `Q4_K`, `Q4_K_REP`), L3-cached and cold-DRAM sweeps, worker-thread scaling sweeps (`--scaling`), `.safetensors` checkpoint checks, and side-by-side external CLI comparisons (`--vs` against installed `zstd`, `lz4`, `gzip`, `bzip2`, and `xz`).
 
 ## How to Install

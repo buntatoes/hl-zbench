@@ -1,5 +1,7 @@
 # hl-zbench
 
+[![License: MIT-CMU](https://img.shields.io/badge/License-MIT--CMU-yellow.svg)](LICENSE)
+
 Benchmark library and CLI tool in **H** for [buntatoes/hl-zip](https://github.com/buntatoes/hl-zip) (`hlz`) and [buntatoes/hltensor](https://github.com/buntatoes/hltensor).
 
 > [!NOTE]

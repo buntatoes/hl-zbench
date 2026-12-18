@@ -2,48 +2,47 @@
 
 [![License: MIT-CMU](https://img.shields.io/badge/License-MIT--CMU-yellow.svg)](LICENSE)
 
-Benchmark library and CLI tool in **H** for [buntatoes/hl-zip](https://github.com/buntatoes/hl-zip) (`hlz`) and [buntatoes/hltensor](https://github.com/buntatoes/hltensor).
+Benchmark library and CLI tool in **H** for [hl-zip](https://github.com/hlangdev/hl-zip) (`hlz`) and [hltensor](https://github.com/hlangdev/hllibs/tree/main/hltensor).
 
-> [!NOTE]
-> **Developer's Note:** AI was used throughout development of this project.
+`hl-zbench` provides deterministic compression and tensor corpus generators, adaptive multi-iteration timing with `memcmp` round-trip verification, quantization and matrix benchmarks (`FP32`, `Q8_0`, `Q8_K`, `Q8_K_REP`, `Q4_0`, `Q4_K`, `Q4_K_REP`), L3-cached and cold-DRAM sweeps, worker-thread scaling sweeps (`--scaling`), `.safetensors` checkpoint checks, and side-by-side external CLI comparisons (`--vs` against installed `zstd`, `lz4`, `gzip`, `bzip2`, and `xz`).
 
-`hl-zbench` provides deterministic compression and tensor corpus generators, adaptive multi-iteration timing with `memcmp` round-trip verification, quantization and matmul benchmarks (`FP32`, `Q8_0`, `Q8_K`, `Q8_K_REP`, `Q4_0`, `Q4_K`, `Q4_K_REP`), L3-cached and cold-DRAM sweeps, worker-thread scaling sweeps (`--scaling`), `.safetensors` checkpoint checks, and side-by-side external CLI comparisons (`--vs` against installed `zstd`, `lz4`, `gzip`, `bzip2`, and `xz`).
+## Installation
 
-## How to Install
-
-Requires the [H toolchain](https://github.com/buntatoes/h-lang) (`hlc` and `hlpkg`, `v0.3.3+`). Depends on `hl-zip` (`hl_zip`) and `hltensor`.
+Requires the [H toolchain](https://github.com/hlangdev/h-lang) (`hlc` and `hlpkg`). Depends on `hl-zip` (`hl_zip`) and `hltensor`.
 
 Add `hl-zbench` as a library dependency (module name `hl_zbench` in H imports):
 
 ```sh
-hlpkg pin buntatoes/hl-zbench@v0.2.0 --name hl_zbench
-hlpkg sync
+hlpkg pin hlangdev/hl-zbench --name hl_zbench
+hlpkg sync --locked
 ```
 
 Or declare it in `h.toml`:
 
 ```toml
 [dependencies]
-hl_zbench = { github = "buntatoes/hl-zbench", tag = "v0.2.0" }
+hl_zbench = { github = "hlangdev/hl-zbench" }
 ```
 
 Install the standalone `hl-zbench` CLI binary into `~/.local/bin`:
 
 ```sh
-hlpkg install buntatoes/hl-zbench@v0.2.0 --name hl-zbench
+hlpkg install hlangdev/hl-zbench --name hl-zbench
 ```
 
 Manual page: `man 3 hl-zbench` (`man/man3/hl-zbench.3`).
 
+### Library Exports
+
 [src/lib.hln](src/lib.hln) exports:
 
-- General corpora & `hlz` runner: `make_text_corpus`, `make_elf_corpus`, `make_telemetry_corpus`, `make_random_corpus`, `read_corpus_file`, `run_bench`
-- Tensor corpora & `hltensor` runners: `make_bf16_dense_corpus`, `make_bf16_sparse_corpus`, `make_fp16_corpus`, `make_fp32_corpus`, `run_hlt1_bench`, `run_plane_hlz_bench`, `run_quant_matrix_suite`, `run_dram_gemv_suite`
-- Utilities: `detect_cpus`, `parse_levels_arg`, `fmt_fixed1`, `fmt_fixed2`, `fmt_fixed4`, `fmt_pct`, `fmt_mbs`, `fmt_gbs`
+- **General corpora and `hlz` runner:** `make_text_corpus`, `make_elf_corpus`, `make_telemetry_corpus`, `make_random_corpus`, `read_corpus_file`, `run_bench`
+- **Tensor corpora and `hltensor` runners:** `make_bf16_dense_corpus`, `make_bf16_sparse_corpus`, `make_fp16_corpus`, `make_fp32_corpus`, `run_hlt1_bench`, `run_plane_hlz_bench`, `run_quant_matrix_suite`, `run_dram_gemv_suite`
+- **Utilities:** `detect_cpus`, `parse_levels_arg`, `fmt_fixed1`, `fmt_fixed2`, `fmt_fixed4`, `fmt_pct`, `fmt_mbs`, `fmt_gbs`
 
 ## Building & Running
 
-Requires `hlc` (`v0.3.3+`), `../hl-zip`, and `../hltensor` (or synced `hlpkg` dependencies):
+Requires `hlc` along with local `../hl-zip` and `../hltensor` checkouts (or synced `hlpkg` dependencies):
 
 ```sh
 make build
